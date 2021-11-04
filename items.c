@@ -531,10 +531,16 @@ int do_item_link(item *it, const uint32_t hv) {
             pslab_item_data_flush(it);
         pmem_drain();
 
+        it->time = current_time;
+        /* Persist time to avoid false eviction on crash recovery */
+        pmem_member_persist(it, time);
+
+        /* Allocate a new CAS ID before link so CAS ID is crash consistent */
+        ITEM_set_cas(it, (settings.use_cas) ? get_cas_id() : 0);
+        pmem_member_persist(it, data->cas);
+        /* Atomic modification to same flags field happen sequentially */
         it->it_flags |= ITEM_LINKED;
         pmem_member_persist(it, it_flags);
-        it->time = current_time;
-        pmem_member_persist(it, time);
     } else {
 #endif
         it->it_flags |= ITEM_LINKED;
@@ -550,7 +556,9 @@ int do_item_link(item *it, const uint32_t hv) {
     STATS_UNLOCK();
 
     /* Allocate a new CAS ID on link. */
+#ifndef PSLAB
     ITEM_set_cas(it, (settings.use_cas) ? get_cas_id() : 0);
+#endif
     assoc_insert(it, hv);
     item_link_q(it);
     refcount_incr(it);
